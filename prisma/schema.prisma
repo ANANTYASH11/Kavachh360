@@ -1,0 +1,793 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum Role {
+  OWNER
+  STAFF
+  TECHNICIAN
+  CUSTOMER
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUOTED
+  CONVERTED
+  LOST
+}
+
+enum LeadPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum BookingStatus {
+  PENDING_DEPOSIT
+  CONFIRMED
+  ACTIVE
+  EXTENSION_REQUESTED
+  PICKUP_REQUESTED
+  COMPLETED
+  CANCELLED
+}
+
+enum EquipmentStatus {
+  AVAILABLE
+  RESERVED
+  DEPLOYED
+  MAINTENANCE
+  DAMAGED
+  LOST
+  RETIRED
+}
+
+enum EquipmentCondition {
+  EXCELLENT
+  GOOD
+  FAIR
+  NEEDS_REPAIR
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIAL
+  PAID
+  OVERDUE
+  VOID
+}
+
+enum PaymentType {
+  RENTAL
+  DEPOSIT
+  INSTALLATION
+  DAMAGE_FEE
+  REFUND
+}
+
+enum PaymentStatus {
+  PENDING
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum DepositStatus {
+  HELD
+  PARTIALLY_REFUNDED
+  REFUNDED
+  FORFEITED
+}
+
+enum VisitType {
+  SITE_SURVEY
+  INSTALLATION
+  MAINTENANCE
+  PICKUP
+}
+
+enum VisitStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum IncidentType {
+  DAMAGE
+  THEFT
+  MALFUNCTION
+}
+
+enum IncidentStatus {
+  REPORTED
+  INVESTIGATING
+  CLAIM_FILED
+  RESOLVED
+}
+
+enum AIDraftType {
+  LEAD_SUMMARY
+  QUOTE_DRAFT
+  OVERDUE_REMINDER
+  MAINTENANCE_SUGGESTION
+}
+
+enum AIDraftStatus {
+  PENDING_REVIEW
+  APPROVED
+  DISCARDED
+}
+
+// ============================================================================
+// USERS, CUSTOMERS & SITES
+// ============================================================================
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  phone           String?
+  phoneVerifiedAt DateTime?
+  passwordHash    String
+  name            String
+  role            Role      @default(CUSTOMER)
+  isActive        Boolean   @default(true)
+  dpdpConsentAt   DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  customerProfile CustomerProfile?
+  assignedLeads   Lead[]             @relation("AssignedLeads")
+  createdQuotes   Quote[]            @relation("CreatedQuotes")
+  approvedQuotes  Quote[]            @relation("ApprovedQuotes")
+  techVisits      TechnicianVisit[]  @relation("TechnicianVisits")
+  assignedTickets SupportTicket[]    @relation("AssignedTickets")
+  ticketMessages  TicketMessage[]
+  reportedIncidents DamageTheftReport[] @relation("ReportedIncidents")
+  auditLogs       AuditLog[]
+  reviewedDrafts  AIDraft[]          @relation("ReviewedDrafts")
+  sessions        UserSession[]
+  otpChallenges   OtpChallenge[]
+  passwordResets  PasswordResetToken[]
+
+  @@index([role])
+  @@index([phone])
+}
+
+model OtpChallenge {
+  id         String    @id @default(cuid())
+  userId     String?
+  user       User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  target     String    // normalized phone or email
+  purpose    String    // "LOGIN" | "ADMIN_2FA" | "PHONE_VERIFY"
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([target, purpose])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model UserSession {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenId   String    @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model CustomerProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyName    String
+  gstin          String?
+  billingAddress String
+  city           String
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  sites           Site[]
+  quotes          Quote[]
+  bookings        Booking[]
+  reviews         Review[]
+  invoices        Invoice[]
+  payments        Payment[]
+  securityDeposits SecurityDeposit[]
+  supportTickets  SupportTicket[]
+
+  @@index([city])
+}
+
+model Site {
+  id           String   @id @default(cuid())
+  customerId   String
+  customer     CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name         String
+  siteType     String   // e.g., "Construction Site", "Warehouse", "Event Venue", "Infrastructure"
+  address      String
+  city         String
+  areaSqFt     Int?
+  entryPoints  Int      @default(1)
+  hasPower     Boolean  @default(true)
+  hasInternet  Boolean  @default(false)
+  contactName  String?
+  contactPhone String?
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  equipmentItems EquipmentItem[]
+  quotes         Quote[]
+  bookings       Booking[]
+  visits         TechnicianVisit[]
+  tickets        SupportTicket[]
+  incidents      DamageTheftReport[]
+
+  @@index([customerId])
+  @@index([city])
+}
+
+// ============================================================================
+// DYNAMIC SERVICES, PACKAGES & SERIALIZED INVENTORY
+// ============================================================================
+
+model Service {
+  id                String   @id @default(cuid())
+  slug              String   @unique
+  name              String
+  category          String   // "CCTV", "CONNECTIVITY", "SOLAR_POLE", "ALARM", "ACCESS_CONTROL", "SERVICE"
+  shortDesc         String
+  description       String
+  unitLabel         String   @default("unit / month")
+  baseMonthlyRate       Int      // INR (whole rupees)
+  setupFee              Int      @default(0)
+  depositAmount         Int      @default(0)
+  specsJson             Json     @default("{}")
+  imageUrl              String?
+  galleryImagesJson     Json     @default("[]")
+  boxContentsJson       Json     @default("[]")
+  faqsJson              Json     @default("[]")
+  durationDiscountsJson Json     @default("{}")
+  termsSummary          String?
+  modelUrl              String?
+  glbModelUrl       String?
+  modelLicense      String?
+  cameraFovDeg      Int?     // Used by 3D site demo coverage cones
+  cameraRangeMeters Float?   // Used by 3D site demo coverage cones
+  wifiRangeMeters   Float?   // Used by 3D site demo WiFi radius
+  isActive          Boolean  @default(true)
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  packageItems    PackageItem[]
+  equipmentModels EquipmentModel[]
+  quoteLineItems  QuoteLineItem[]
+
+  @@index([category, isActive])
+  @@index([sortOrder])
+}
+
+model Package {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  name           String
+  targetSiteType String
+  description    String
+  monthlyRate    Int
+  setupFee       Int      @default(0)
+  depositAmount  Int      @default(0)
+  isActive       Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  items PackageItem[]
+
+  @@index([isActive, sortOrder])
+}
+
+model PackageItem {
+  id        String  @id @default(cuid())
+  packageId String
+  package   Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  serviceId String
+  service   Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  quantity  Int     @default(1)
+
+  @@unique([packageId, serviceId])
+}
+
+model EquipmentModel {
+  id               String   @id @default(cuid())
+  serviceId        String
+  service          Service  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  name             String
+  sku              String   @unique
+  manufacturer     String
+  specsJson        Json     @default("{}")
+  monthlyRate      Int
+  replacementValue Int
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  items EquipmentItem[]
+
+  @@index([serviceId])
+}
+
+model EquipmentItem {
+  id                String             @id @default(cuid())
+  modelId           String
+  model             EquipmentModel     @relation(fields: [modelId], references: [id], onDelete: Restrict)
+  serialNumber      String             @unique
+  assetTag          String             @unique
+  condition         EquipmentCondition @default(GOOD)
+  status            EquipmentStatus    @default(AVAILABLE)
+  currentSiteId     String?
+  currentSite       Site?              @relation(fields: [currentSiteId], references: [id], onDelete: SetNull)
+  warehouseLocation String             @default("Main Yard")
+  purchaseDate      DateTime?
+  lastMaintenanceAt DateTime?
+  notes             String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  telemetry         DeviceTelemetryMock?
+  bookingAllocations BookingEquipment[]
+  incidents         DamageTheftReport[]
+
+  @@index([status, condition])
+  @@index([modelId])
+  @@index([currentSiteId])
+}
+
+model DeviceTelemetryMock {
+  id                 String        @id @default(cuid())
+  equipmentItemId    String        @unique
+  equipmentItem      EquipmentItem @relation(fields: [equipmentItemId], references: [id], onDelete: Cascade)
+  isOnline           Boolean       @default(true)
+  signalStrengthDbm  Int?          // e.g., -68 dBm for 4G/5G/WiFi
+  batteryPercent     Int?          // e.g., 92%
+  solarChargingWatts Float?        // e.g., 42.5 W
+  storageUsedPercent Int?          // e.g., 48%
+  firmwareVersion    String?
+  lastHeartbeatAt    DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+}
+
+// ============================================================================
+// LEADS, QUOTES & BOOKINGS (WITH OVERLAP PREVENTION)
+// ============================================================================
+
+model Lead {
+  id               String       @id @default(cuid())
+  name             String
+  phone            String
+  email            String?
+  companyName      String?
+  siteType         String
+  city             String
+  areaSqFt         Int
+  durationMonths   Int
+  entryPoints      Int          @default(1)
+  hasPower         Boolean      @default(true)
+  hasInternet      Boolean      @default(false)
+  selectedSetupJson Json?
+  estimatedMonthly Int
+  estimatedGst     Int
+  status           LeadStatus   @default(NEW)
+  priority         LeadPriority @default(MEDIUM)
+  aiSummary        String?
+  source           String       @default("QUOTE_BUILDER") // QUOTE_BUILDER | 3D_PLANNER | SITE_ASSISTANT | CONTACT
+  dpdpConsent      Boolean      @default(true)
+  assignedToId     String?
+  assignedTo       User?        @relation("AssignedLeads", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  quotes Quote[]
+
+  @@index([status, priority])
+  @@index([createdAt])
+}
+
+model Quote {
+  id              String      @id @default(cuid())
+  quoteNumber     String      @unique
+  leadId          String?
+  lead            Lead?       @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  customerId      String?
+  customer        CustomerProfile? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  siteId          String?
+  site            Site?       @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  status          QuoteStatus @default(DRAFT)
+  validUntil      DateTime
+  subtotalMonthly Int
+  setupFee        Int         @default(0)
+  gstRate         Float       @default(0.18)
+  gstAmount       Int
+  totalFirstMonth Int
+  depositAmount   Int         @default(0)
+  notes           String?
+  createdById     String
+  createdBy       User        @relation("CreatedQuotes", fields: [createdById], references: [id], onDelete: Restrict)
+  approvedById    String?
+  approvedBy      User?       @relation("ApprovedQuotes", fields: [approvedById], references: [id], onDelete: SetNull)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  lineItems QuoteLineItem[]
+  bookings  Booking[]
+
+  @@index([status])
+  @@index([customerId])
+}
+
+model QuoteLineItem {
+  id          String  @id @default(cuid())
+  quoteId     String
+  quote       Quote   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  serviceId   String
+  service     Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  description String
+  quantity    Int
+  unitPrice   Int
+  lineTotal   Int
+
+  @@index([quoteId])
+}
+
+model Booking {
+  id            String        @id @default(cuid())
+  bookingNumber String        @unique
+  quoteId       String?
+  quote         Quote?        @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  customerId    String
+  customer      CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  siteId        String
+  site          Site          @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  status        BookingStatus @default(PENDING_DEPOSIT)
+  startDate     DateTime      @db.Date
+  endDate       DateTime      @db.Date
+  monthlyRate         Int
+  depositAmount       Int
+  couponCode          String?
+  discountAmount      Int           @default(0)
+  idProofType         String?
+  idProofNumber       String?
+  idProofDocKey       String?
+  agreementAcceptedAt DateTime?
+  installationSlot    String?
+  trackingStage       String        @default("BOOKED")
+  notes               String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  equipmentAllocations BookingEquipment[]
+  visits               TechnicianVisit[]
+  invoices             Invoice[]
+  payments             Payment[]
+  securityDeposit      SecurityDeposit?
+  tickets              SupportTicket[]
+  incidents            DamageTheftReport[]
+  review               Review?
+
+  @@index([customerId, status])
+  @@index([startDate, endDate])
+}
+
+model BookingEquipment {
+  id              String        @id @default(cuid())
+  bookingId       String
+  booking         Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  equipmentItemId String
+  equipmentItem   EquipmentItem @relation(fields: [equipmentItemId], references: [id], onDelete: Restrict)
+  startDate       DateTime      @db.Date
+  endDate         DateTime      @db.Date
+  assignedAt      DateTime      @default(now())
+  returnedAt      DateTime?
+
+  @@index([bookingId])
+  @@index([equipmentItemId, startDate, endDate])
+}
+
+// ============================================================================
+// OPERATIONS, BILLING, SUPPORT & GOVERNANCE
+// ============================================================================
+
+model TechnicianVisit {
+  id            String      @id @default(cuid())
+  bookingId     String
+  booking       Booking     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  siteId        String
+  site          Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  technicianId  String
+  technician    User        @relation("TechnicianVisits", fields: [technicianId], references: [id], onDelete: Restrict)
+  visitType     VisitType
+  status        VisitStatus @default(SCHEDULED)
+  scheduledAt   DateTime
+  completedAt   DateTime?
+  notes         String?
+  checklistJson Json        @default("[]")
+  photoKeysJson Json        @default("[]")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([technicianId, scheduledAt])
+  @@index([status])
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  invoiceNumber String        @unique
+  bookingId     String
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  customerId    String
+  customer      CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  status        InvoiceStatus @default(ISSUED)
+  issueDate     DateTime      @db.Date
+  dueDate       DateTime      @db.Date
+  subtotal      Int
+  gstAmount     Int
+  totalAmount   Int
+  paidAmount    Int           @default(0)
+  pdfStorageKey String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  lineItems InvoiceLineItem[]
+  payments  Payment[]
+
+  @@index([customerId, status])
+  @@index([dueDate, status])
+}
+
+model InvoiceLineItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Int
+  unitPrice   Int
+  total       Int
+
+  @@index([invoiceId])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  invoiceId         String?
+  invoice           Invoice?      @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  bookingId         String
+  booking           Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  customerId        String
+  customer          CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  type              PaymentType
+  status            PaymentStatus @default(PENDING)
+  amount            Int
+  razorpayOrderId   String?       @unique
+  razorpayPaymentId String?       @unique
+  razorpaySignature String?
+  paidAt            DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([customerId, status])
+  @@index([bookingId])
+}
+
+model SecurityDeposit {
+  id              String        @id @default(cuid())
+  bookingId       String        @unique
+  booking         Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  customerId      String
+  customer        CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  amountHeld      Int
+  amountRefunded  Int           @default(0)
+  status          DepositStatus @default(HELD)
+  deductionReason String?
+  refundedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([customerId, status])
+}
+
+model SupportTicket {
+  id           String         @id @default(cuid())
+  ticketNumber String         @unique
+  customerId   String
+  customer     CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  siteId       String?
+  site         Site?          @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  bookingId    String?
+  booking      Booking?       @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  subject      String
+  description  String
+  priority     TicketPriority @default(MEDIUM)
+  status       TicketStatus   @default(OPEN)
+  assignedToId String?
+  assignedTo   User?          @relation("AssignedTickets", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  messages TicketMessage[]
+
+  @@index([customerId, status])
+  @@index([status, priority])
+}
+
+model TicketMessage {
+  id                 String        @id @default(cuid())
+  ticketId           String
+  ticket             SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderId           String
+  sender             User          @relation(fields: [senderId], references: [id], onDelete: Restrict)
+  message            String
+  attachmentKeysJson Json          @default("[]")
+  createdAt          DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+model DamageTheftReport {
+  id              String         @id @default(cuid())
+  equipmentItemId String
+  equipmentItem   EquipmentItem  @relation(fields: [equipmentItemId], references: [id], onDelete: Restrict)
+  bookingId       String?
+  booking         Booking?       @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  siteId          String?
+  site            Site?          @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  type            IncidentType
+  status          IncidentStatus @default(REPORTED)
+  description     String
+  estimatedCost   Int            @default(0)
+  photoKeysJson   Json           @default("[]")
+  reportedById    String
+  reportedBy      User           @relation("ReportedIncidents", fields: [reportedById], references: [id], onDelete: Restrict)
+  reportedAt      DateTime       @default(now())
+  resolvedAt      DateTime?
+
+  @@index([status, type])
+  @@index([equipmentItemId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json     @default("{}")
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model AIDraft {
+  id               String        @id @default(cuid())
+  type             AIDraftType
+  targetEntityType String
+  targetEntityId   String
+  contentJson      Json
+  status           AIDraftStatus @default(PENDING_REVIEW)
+  createdByModel   String
+  reviewedById     String?
+  reviewedBy       User?         @relation("ReviewedDrafts", fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime      @default(now())
+  reviewedAt       DateTime?
+
+  @@index([status, type])
+}
+
+model Coupon {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  description     String
+  discountType    String   // "PERCENT" | "FIXED"
+  discountValue   Int
+  minMonthlyOrder Int      @default(0)
+  maxDiscount     Int?
+  validFrom       DateTime
+  validUntil      DateTime
+  usageLimit      Int?
+  usedCount       Int      @default(0)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  @@index([code, isActive])
+}
+
+model NotificationLog {
+  id        String   @id @default(cuid())
+  channel   String   // "EMAIL" | "WHATSAPP" | "SMS"
+  recipient String
+  subject   String?
+  message   String
+  status    String   @default("SENT") // "QUEUED" | "SENT" | "FAILED"
+  bookingId String?
+  createdAt DateTime @default(now())
+
+  @@index([bookingId])
+  @@index([createdAt])
+}
+
+model Review {
+  id          String          @id @default(cuid())
+  bookingId   String          @unique
+  booking     Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  customerId  String
+  customer    CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  serviceSlug String?
+  rating      Int
+  comment     String
+  siteCity    String?
+  isPublished Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+
+  @@index([serviceSlug, isPublished])
+  @@index([createdAt])
+}
